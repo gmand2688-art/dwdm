@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DWDM Master Grid & FlexGrid</title>
+    <style>
+        :root { --primary: #3b82f6; --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --accent: #10b981; --flex: #a855f7; }
+        body { font-family: 'Segoe UI', sans-serif; background-color: var(--bg); color: var(--text); display: flex; justify-content: center; padding: 15px; }
+        .card { background: var(--card); padding: 25px; border-radius: 16px; width: 100%; max-width: 500px; border: 1px solid #334155; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        h2 { text-align: center; color: #60a5fa; margin-bottom: 20px; border-bottom: 2px solid #334155; padding-bottom: 10px; }
+        
+        .section { margin-bottom: 20px; padding: 15px; border-radius: 12px; background: rgba(15, 23, 42, 0.5); border: 1px solid #334155; }
+        label { display: block; margin-bottom: 8px; font-size: 0.85em; color: #94a3b8; }
+        select, input { width: 100%; padding: 12px; border: 1px solid #334155; border-radius: 8px; background: #0f172a; color: white; font-size: 15px; box-sizing: border-box; margin-bottom: 10px; }
+
+        .results-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 15px; }
+        .res-box { background: #0f172a; padding: 12px; border-radius: 10px; text-align: center; border: 1px solid #1e293b; }
+        .res-label { font-size: 0.7em; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 4px; }
+        .res-val { font-size: 1.3em; font-weight: bold; color: var(--primary); }
+        .flex-res { color: var(--flex); }
+
+        .flex-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; display: none; }
+        .info-panel { margin-top: 15px; font-size: 0.8em; color: #64748b; line-height: 1.4; background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2>🌐 DWDM Master Grid</h2>
+
+    <div class="section">
+        <label>Επιλογή Band</label>
+        <select id="band" onchange="toggleUI()">
+            <option value="C">C-Band (1530 - 1565 nm)</option>
+            <option value="L">L-Band (1570 - 1610 nm)</option>
+            <option value="FLEX">FlexGrid (ITU-T G.694.1)</option>
+        </select>
+
+        <div id="standardUI">
+            <label>Spacing</label>
+            <select id="spacing" onchange="populateChannels()">
+                <option value="100">100 GHz</option>
+                <option value="50">50 GHz</option>
+                <option value="25">25 GHz</option>
+            </select>
+
+            <label>Κανάλι</label>
+            <select id="channel" onchange="calculateStandard()"></select>
+        </div>
+
+        <div id="flexUI" class="flex-inputs">
+            <div>
+                <label>Parameter n (Freq)</label>
+                <input type="number" id="flexN" value="0" oninput="calculateFlex()">
+            </div>
+            <div>
+                <label>Parameter m (Slot)</label>
+                <input type="number" id="flexM" value="4" oninput="calculateFlex()">
+            </div>
+        </div>
+    </div>
+
+    <div class="results-grid">
+        <div class="res-box">
+            <span class="res-label">Συχνότητα</span>
+            <span id="freq" class="res-val">--</span><span style="font-size:0.7em; color:#94a3b8; margin-left:3px;">THz</span>
+        </div>
+        <div class="res-box">
+            <span class="res-label">Μήκος Κύματος</span>
+            <span id="wave" class="res-val">--</span><span style="font-size:0.7em; color:#94a3b8; margin-left:3px;">nm</span>
+        </div>
+    </div>
+
+    <div id="flexResult" class="res-box" style="margin-top:12px; display:none; border-color: var(--flex);">
+        <span class="res-label">Slot Width (m × 12.5 GHz)</span>
+        <span id="slotWidth" class="res-val flex-res">--</span><span style="font-size:0.7em; color:#94a3b8; margin-left:3px;">GHz</span>
+    </div>
+
+    <div class="info-panel" id="infoPanel">
+        * Standard Grid: Υπολογισμός βάσει 193.1 THz Anchor.
+    </div>
+</div>
+
+<script>
+    const C = 299792.458;
+
+    function toggleUI() {
+        const band = document.getElementById('band').value;
+        const standardUI = document.getElementById('standardUI');
+        const flexUI = document.getElementById('flexUI');
+        const flexResult = document.getElementById('flexResult');
+        const info = document.getElementById('infoPanel');
+
+        if (band === 'FLEX') {
+            standardUI.style.display = 'none';
+            flexUI.style.display = 'grid';
+            flexResult.style.display = 'block';
+            info.innerHTML = "<strong>FlexGrid:</strong> f = 193.1 THz + (n × 0.00625 THz). <br> Slot Width = m × 12.5 GHz.";
+            calculateFlex();
+        } else {
+            standardUI.style.display = 'block';
+            flexUI.style.display = 'none';
+            flexResult.style.display = 'none';
+            info.innerHTML = "* Standard Grid: Υπολογισμός βάσει 193.1 THz Anchor.";
+            populateChannels();
+        }
+    }
+
+    function populateChannels() {
+        const band = document.getElementById('band').value;
+        const spacing = parseInt(document.getElementById('spacing').value);
+        const select = document.getElementById('channel');
+        select.innerHTML = '';
+
+        let startFreq, endFreq;
+        if (band === 'C') { startFreq = 191.1; endFreq = 196.1; } 
+        else { startFreq = 186.0; endFreq = 191.0; }
+
+        const step = spacing / 1000; // THz
+
+        for (let f = endFreq; f >= startFreq; f -= step) {
+            let opt = document.createElement('option');
+            opt.value = f.toFixed(4);
+            // Labeling
+            let chNum = ((f - 193.1) * 10).toFixed(0);
+            let prefix = band === 'C' ? 'C' : 'L';
+            opt.innerHTML = `${prefix}-Band | ${f.toFixed(4)} THz`;
+            if (f.toFixed(2) == 193.10) opt.selected = true;
+            select.appendChild(opt);
+        }
+        calculateStandard();
+    }
+
+    function calculateStandard() {
+        const f = parseFloat(document.getElementById('channel').value);
+        const w = C / f;
+        document.getElementById('freq').innerText = f.toFixed(4);
+        document.getElementById('wave').innerText = w.toFixed(2);
+        document.getElementById('freq').style.color = "var(--primary)";
+    }
+
+    function calculateFlex() {
+        const n = parseInt(document.getElementById('flexN').value) || 0;
+        const m = parseInt(document.getElementById('flexM').value) || 0;
+        
+        const f = 193.1 + (n * 0.00625);
+        const w = C / f;
+        const sw = m * 12.5;
+
+        document.getElementById('freq').innerText = f.toFixed(5);
+        document.getElementById('wave').innerText = w.toFixed(2);
+        document.getElementById('slotWidth').innerText = sw.toFixed(1);
+        document.getElementById('freq').style.color = "var(--flex)";
+    }
+
+    // Init
+    toggleUI();
+</script>
+
+</body>
+</html>
